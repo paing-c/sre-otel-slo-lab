@@ -1,0 +1,53 @@
+groups:
+  - name: gateway-slo
+    rules:
+      - record: sli:http_requests:rate5m
+        expr: sum by (service) (rate(http_requests_total{service="gateway-api"}[5m]))
+
+      - record: sli:http_errors:rate5m
+        expr: |
+          sum by (service) (rate(http_requests_total{service="gateway-api",status=~"5.."}[5m]))
+          or on (service) (0 * sli:http_requests:rate5m{service="gateway-api"})
+
+      - record: sli:availability:ratio_rate5m
+        expr: |
+          1 - (
+            sli:http_errors:rate5m{service="gateway-api"}
+            / (sli:http_requests:rate5m{service="gateway-api"} > 0)
+          )
+
+      - alert: GatewaySLOFastBurn
+        expr: |
+          (
+            sli:http_errors:rate5m{service="gateway-api"}
+            / (sli:http_requests:rate5m{service="gateway-api"} > 0)
+          ) > (14.4 * 0.001)
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: Gateway error budget is burning faster than 14.4x
+
+      - alert: GatewaySLOSlowBurn
+        expr: |
+          (
+            sli:http_errors:rate5m{service="gateway-api"}
+            / (sli:http_requests:rate5m{service="gateway-api"} > 0)
+          ) > (6 * 0.001)
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Gateway error budget is burning faster than 6x
+
+      - alert: GatewayHighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket{service="gateway-api"}[5m]))
+          ) > 0.5
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: Gateway p95 latency is above 500 ms
